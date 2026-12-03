@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CapacityCast — when will the disk be full?</title>
+<style>
+:root{--bg:#f4eee3;--paper:#fbf8f2;--ink:#1d2433;--mute:#6b6457;--line:#e2d8c6;--blue:#1e3a8a;--blue2:#3b5bcc;--sky:#93a8e6;--ok:#2f7d4f;--warn:#b7791f;--crit:#c2410c;--full:#9f1239}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Inter","Segoe UI",system-ui,sans-serif}
+h1,h2,h3{font-family:Georgia,"Times New Roman",serif;font-weight:700;letter-spacing:-.01em}
+header{padding:26px 36px 18px;display:flex;flex-wrap:wrap;gap:18px;align-items:flex-end;justify-content:space-between;border-bottom:1px solid var(--line)}
+header h1{margin:0;font-size:34px;color:var(--blue)}
+header h1 span{color:var(--ink);font-weight:400;font-style:italic;font-size:20px;margin-left:10px}
+header p{margin:4px 0 0;color:var(--mute);max-width:640px}
+.controls{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+select,button,label.file{font:inherit;border:1px solid var(--line);background:var(--paper);color:var(--ink);border-radius:999px;padding:8px 16px;cursor:pointer}
+button.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+label.file input{display:none}
+main{padding:24px 36px 60px;display:grid;gap:22px}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.kpi{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:14px 18px;border-top:4px solid var(--c)}
+.kpi b{display:block;font:700 34px Georgia,serif;color:var(--c)}
+.kpi span{color:var(--mute);font-size:13px;text-transform:uppercase;letter-spacing:.08em}
+.grid{display:grid;grid-template-columns:330px 1fr;gap:22px;align-items:start}
+.list{display:grid;gap:10px}
+.vol{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:12px 14px;cursor:pointer;transition:.15s;border-left:5px solid var(--c)}
+.vol:hover{transform:translateX(3px)}
+.vol.sel{outline:2px solid var(--blue);background:#fff}
+.vol .top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.vol .name{font-weight:600}
+.chip{font-size:11px;font-weight:700;letter-spacing:.06em;border-radius:999px;padding:2px 9px;color:#fff;background:var(--c)}
+.bar{height:8px;border-radius:6px;background:#ece3d3;margin:8px 0 6px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--c)}
+.vol small{color:var(--mute)}
+.card{background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:18px 22px}
+.card h2{margin:0 0 4px;font-size:24px}
+.card h3{margin:0 0 10px;font-size:18px}
+.sub{color:var(--mute);margin:0 0 12px}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--mute);margin-top:6px}
+.legend i{display:inline-block;width:18px;height:3px;vertical-align:middle;margin-right:6px}
+.dates{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:14px 0}
+.dates div{border:1px dashed var(--line);border-radius:12px;padding:10px 12px}
+.dates b{display:block;font:700 20px Georgia,serif}
+.dates span{font-size:12px;color:var(--mute);text-transform:uppercase;letter-spacing:.06em}
+.find{margin:0;padding:0;list-style:none;display:grid;gap:8px}
+.find li{background:#fff7e8;border:1px solid #f1dfb8;border-radius:10px;padding:8px 12px}
+.find li.none{background:#eef6f0;border-color:#cfe5d6}
+.two{display:grid;grid-template-columns:1.3fr 1fr;gap:22px}
+.chart{width:100%;height:auto;display:block}
+.chart .grid{stroke:#e6dccb}.chart .tick{fill:#8a8272;font-size:11px}
+.model{font-family:ui-monospace,Consolas,monospace;font-size:13px;color:var(--mute)}
+.err{color:var(--full);font-weight:600}
+footer{color:var(--mute);font-size:13px;padding:0 36px 30px}
+@media (max-width:900px){header,main{padding-left:16px;padding-right:16px}.grid,.two{grid-template-columns:1fr}.kpis{grid-template-columns:repeat(2,1fr)}.dates{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>CapacityCast<span>when will the disk be full?</span></h1>
+    <p>Holt-Winters forecasts for every volume — trend and daily rhythm separated, with a pessimistic band — so you resize before the pager does it for you.</p>
+  </div>
+  <div class="controls">
+    <select id="horizon" aria-label="Forecast horizon"><option value="30">30 days</option><option value="60">60 days</option><option value="120" selected>120 days</option></select>
+    <label class="file">Upload CSV<input type="file" id="file" accept=".csv,text/csv"></label>
+    <button class="primary" id="sample">Load sample fleet</button>
+  </div>
+</header>
+<main>
+  <section class="kpis" id="kpis"></section>
+  <div id="msg"></div>
+  <section class="grid">
+    <div class="list" id="list"></div>
+    <div style="display:grid;gap:22px">
+      <div class="card" id="detail"></div>
+      <div class="two">
+        <div class="card"><h3>Runway across the fleet</h3><p class="sub">Days until full, worst case (upper band). Shorter = act first.</p><div id="runway"></div></div>
+        <div class="card"><h3>Why not a straight line?</h3><p class="sub">Days until full — Holt-Winters vs a linear fit on the same history.</p><div id="vs"></div></div>
+      </div>
+    </div>
+  </section>
+</main>
+<footer>CapacityCast · CSV columns: timestamp, resource, used_gb, capacity_gb · API docs at <a href="/docs">/docs</a></footer>
+<script>
+/* Tiny dependency-free SVG charts shared by the dashboards. */
+const Charts = (() => {
+  const NS = "http://www.w3.org/2000/svg";
+  const el = (tag, attrs = {}, parent) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); if (parent) parent.appendChild(e); return e; };
+  const nice = (v) => { if (!isFinite(v) || v === 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(Math.abs(v)))); const f = v / p; return (f <= 1 ? 1 : f <= 1.5 ? 1.5 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 3 ? 3 : f <= 4 ? 4 : f <= 5 ? 5 : f <= 6 ? 6 : f <= 8 ? 8 : 10) * p; };
+  const fmt = (v) => Math.abs(v) >= 1e6 ? (v / 1e6).toFixed(1) + "M" : Math.abs(v) >= 1e3 ? (v / 1e3).toFixed(1) + "k" : Math.abs(v) >= 10 ? v.toFixed(0) : +v.toFixed(2) + "";
+  function frame(host, { width = 640, height = 220, pad = { l: 44, r: 12, t: 12, b: 26 } } = {}) {
+    host.innerHTML = "";
+    const svg = el("svg", { viewBox: `0 0 ${width} ${height}`, class: "chart", role: "img" }, host);
+    return { svg, width, height, pad, iw: width - pad.l - pad.r, ih: height - pad.t - pad.b };
+  }
+  function axes(f, yMin, yMax, labels, opts = {}) {
+    const g = el("g", { class: "axes" }, f.svg);
+    for (let i = 0; i <= 4; i++) {
+      const v = yMin + ((yMax - yMin) * i) / 4, y = f.pad.t + f.ih - (f.ih * i) / 4;
+      el("line", { x1: f.pad.l, x2: f.pad.l + f.iw, y1: y, y2: y, class: "grid" }, g);
+      el("text", { x: f.pad.l - 6, y: y + 4, "text-anchor": "end", class: "tick" }, g).textContent = (opts.yFmt || fmt)(v);
+    }
+    const n = labels.length, step = Math.max(1, Math.ceil(n / (opts.xTicks || 6)));
+    labels.forEach((l, i) => { if (i % step) return; const x = f.pad.l + (n <= 1 ? 0 : (f.iw * i) / (n - 1)); el("text", { x, y: f.height - 6, "text-anchor": "middle", class: "tick" }, g).textContent = l; });
+  }
+  /** series: [{name, values, color, area?, dash?}] ; marks: [{index, color, label}] ; bands: [{from,to,color}] */
+  function line(host, { labels, series, yMin, yMax, marks = [], bands = [], thresholds = [], ...opts }) {
+    const f = frame(host, opts);
+    const all = series.flatMap((s) => s.values.filter((v) => v != null && isFinite(v))).concat(thresholds.map((t) => t.value));
+    let lo = yMin ?? Math.min(0, ...all), hi = yMax ?? nice(Math.max(...all, 1) * 1.08);
+    if (hi <= lo) hi = lo + 1;
+    const n = labels.length;
+    const X = (i) => f.pad.l + (n <= 1 ? 0 : (f.iw * i) / (n - 1));
+    const Y = (v) => f.pad.t + f.ih - ((v - lo) / (hi - lo)) * f.ih;
+    bands.forEach((b) => el("rect", { x: X(b.from), y: f.pad.t, width: Math.max(2, X(b.to) - X(b.from)), height: f.ih, fill: b.color, class: "band" }, f.svg));
+    axes(f, lo, hi, labels, opts);
+    thresholds.forEach((t) => { el("line", { x1: f.pad.l, x2: f.pad.l + f.iw, y1: Y(t.value), y2: Y(t.value), stroke: t.color, "stroke-dasharray": "5 4", class: "thr" }, f.svg); if (t.label) el("text", { x: f.pad.l + f.iw - 4, y: Y(t.value) - 5, "text-anchor": "end", class: "tick", fill: t.color }, f.svg).textContent = t.label; });
+    series.forEach((s) => {
+      let d = "", started = false;
+      s.values.forEach((v, i) => { if (v == null || !isFinite(v)) { started = false; return; } d += `${started ? "L" : "M"}${X(i).toFixed(1)},${Y(v).toFixed(1)}`; started = true; });
+      if (s.area && d) { const idx = s.values.map((v, i) => (v == null ? -1 : i)).filter((i) => i >= 0); el("path", { d: `${d}L${X(idx[idx.length - 1])},${Y(lo)}L${X(idx[0])},${Y(lo)}Z`, fill: s.color, opacity: 0.14 }, f.svg); }
+      el("path", { d, fill: "none", stroke: s.color, "stroke-width": s.width || 2, "stroke-dasharray": s.dash || "", "stroke-linejoin": "round", "stroke-linecap": "round" }, f.svg);
+    });
+    marks.forEach((m) => { el("line", { x1: X(m.index), x2: X(m.index), y1: f.pad.t, y2: f.pad.t + f.ih, stroke: m.color, "stroke-width": 1.5, "stroke-dasharray": "3 3" }, f.svg); if (m.label) el("text", { x: X(m.index) + 4, y: f.pad.t + 12, class: "tick", fill: m.color }, f.svg).textContent = m.label; });
+    return f.svg;
+  }
+  /** bars: [{label, value, color}] horizontal */
+  function hbars(host, bars, { width = 520, row = 26, labelW = 170, valueFmt = fmt } = {}) {
+    const height = bars.length * row + 6;
+    const f = frame(host, { width, height, pad: { l: labelW, r: 56, t: 4, b: 2 } });
+    const max = Math.max(...bars.map((b) => b.value), 1e-9);
+    bars.forEach((b, i) => {
+      const y = 4 + i * row;
+      el("text", { x: labelW - 8, y: y + row / 2 + 4, "text-anchor": "end", class: "tick lbl" }, f.svg).textContent = b.label.length > 26 ? b.label.slice(0, 25) + "…" : b.label;
+      el("rect", { x: labelW, y: y + 4, width: Math.max(2, (f.iw * b.value) / max), height: row - 10, rx: 3, fill: b.color }, f.svg);
+      el("text", { x: labelW + Math.max(2, (f.iw * b.value) / max) + 6, y: y + row / 2 + 4, class: "tick" }, f.svg).textContent = valueFmt(b.value);
+    });
+  }
+  return { line, hbars, fmt, el };
+})();
+
+const COLORS={FULL:"var(--full)",CRITICAL:"var(--crit)",WARNING:"var(--warn)",OK:"var(--ok)"};
+const HEX={FULL:"#9f1239",CRITICAL:"#c2410c",WARNING:"#b7791f",OK:"#2f7d4f"};
+let data=null, sel=0, lastBody={sample:"storage-60d"};
+const $=(id)=>document.getElementById(id);
+const esc=(s)=>String(s).replace(/[&<>"']/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const day=(iso)=>iso?new Date(iso).toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric",timeZone:"UTC"}):"—";
+async function load(body){
+  lastBody=body; $("msg").innerHTML="";
+  const r=await fetch("/api/forecast",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({...body,horizon_days:+$("horizon").value})});
+  const j=await r.json();
+  if(!r.ok){$("msg").innerHTML=`<p class="err">${esc(j.detail||"error")}</p>`;return}
+  data=j; sel=0; render();
+}
+function render(){
+  const c=data.counts;
+  $("kpis").innerHTML=["FULL","CRITICAL","WARNING","OK"].map((s)=>`<div class="kpi" style="--c:${COLORS[s]}"><b>${c[s]}</b><span>${s==="CRITICAL"?"critical · < 7 days":s==="WARNING"?"warning · < 30 days":s==="FULL"?"full now":"healthy"}</span></div>`).join("");
+  $("list").innerHTML=data.resources.map((r,i)=>`<div class="vol ${i===sel?"sel":""}" data-i="${i}" style="--c:${COLORS[r.status]}">
+    <div class="top"><span class="name">${esc(r.resource)}</span><span class="chip">${r.status}</span></div>
+    <div class="bar"><i style="width:${Math.min(100,r.used_pct)}%"></i></div>
+    <small>${r.used_pct}% of ${r.capacity_gb} GB · ${r.growth_gb_per_day>=0?"+":""}${r.growth_gb_per_day} GB/day · ${r.days_left_worst!=null?`full in ≤ ${r.days_left_worst} d`:"no exhaustion in horizon"}</small></div>`).join("");
+  document.querySelectorAll(".vol").forEach((e)=>e.onclick=()=>{sel=+e.dataset.i;render()});
+  detail(data.resources[sel]);
+  const bars=data.resources.map((r)=>({label:r.resource,value:r.days_left_worst??data.horizon_days,color:HEX[r.status]}));
+  Charts.hbars($("runway"),bars,{width:520,labelW:140,valueFmt:(v)=>v>=data.horizon_days?`> ${data.horizon_days} d`:`${v} d`});
+  const vs=data.resources.filter((r)=>r.full_linear&&r.days_left!=null).flatMap((r)=>{
+    const lin=Math.round((new Date(r.full_linear)-new Date(r.as_of))/864e5);
+    return [{label:r.resource+" · HW",value:r.days_left,color:"#1e3a8a"},{label:"linear",value:Math.max(0,lin),color:"#b9ad97"}]});
+  Charts.hbars($("vs"),vs,{width:440,labelW:170,valueFmt:(v)=>`${v} d`});
+}
+function detail(r){
+  // show the forecast until a little after the worst-case "full" date, and keep the y-axis near capacity
+  const showDays=Math.min(data.horizon_days,Math.max(30,Math.ceil((r.days_left_worst??data.horizon_days)*2.5)));
+  const H=Math.min(r.forecast.t.length,showDays*8), hist=r.history.t.length;
+  const rawStep=Math.max(r.capacity_gb*1.2,...r.history.y)/4, p10=Math.pow(10,Math.floor(Math.log10(rawStep)));
+  const yMax=4*[1,1.25,1.5,2,2.5,3,4,5,6,8,10].find((m)=>m*p10>=rawStep)*p10;
+  const cut=(a)=>a.slice(0,H).map((v)=>v>yMax?null:v);
+  r={...r,forecast:{t:r.forecast.t.slice(0,H),mean:cut(r.forecast.mean),lo:cut(r.forecast.lo),hi:cut(r.forecast.hi)}};
+  const labels=[...r.history.t,...r.forecast.t].map((t)=>new Date(t).toLocaleDateString("en-GB",{day:"numeric",month:"short",timeZone:"UTC"}));
+  const pad=(a,before,after)=>[...Array(before).fill(null),...a,...Array(after).fill(null)];
+  const marks=[{index:hist-1,color:"#6b6457",label:"now"}];
+  const near=(i)=>Math.abs(i-(hist-1))<labels.length*0.08;
+  if(r.full_worst_case){const i=hist+Math.round((new Date(r.full_worst_case)-new Date(r.as_of))/(3*36e5))-1; if(i<labels.length){if(near(i))marks[0].label="";marks.push({index:Math.max(hist,i),color:"#c2410c",label:near(i)?"now → worst-case full":"worst-case full"})}}
+  $("detail").innerHTML=`<h2>${esc(r.resource)} <span class="chip" style="--c:${COLORS[r.status]};vertical-align:middle;font-family:Inter,sans-serif">${r.status}</span></h2>
+    <p class="sub">${r.used_gb} GB used of ${r.capacity_gb} GB · trend ${r.growth_gb_per_day} GB/day · forecast from ${day(r.as_of)}</p>
+    <div id="main"></div>
+    <div class="legend"><span><i style="background:#1e3a8a"></i>history</span><span><i style="background:#3b5bcc"></i>forecast</span><span><i style="background:#93a8e6"></i>90 % band</span><span><i style="background:#9f1239"></i>capacity</span></div>
+    <div class="dates">
+      <div><span>expected full</span><b>${day(r.full_expected)}</b></div>
+      <div><span>worst case</span><b style="color:${HEX[r.status]}">${day(r.full_worst_case)}</b></div>
+      <div><span>straight line says</span><b style="color:#8a8272">${day(r.full_linear)}</b></div>
+      <div><span>resize for 90 days</span><b>${r.resize_to_gb?r.resize_to_gb+" GB":"not needed"}</b></div>
+    </div>
+    <ul class="find">${r.findings.length?r.findings.map((f)=>`<li>${esc(f)}</li>`).join(""):`<li class="none">No unusual patterns — steady, predictable usage.</li>`}</ul>
+    <p class="model">model: Holt-Winters additive · season ${r.model.season_hours} h · α=${r.model.alpha} β=${r.model.beta} γ=${r.model.gamma} · residual σ=${r.model.resid_sd_gb} GB</p>`;
+  Charts.line($("main"),{labels,width:900,height:300,xTicks:8,yMin:0,yMax,
+    series:[{values:pad(r.history.y,0,H),color:"#1e3a8a",area:true,width:1.6},
+      {values:pad(r.forecast.hi,hist,0),color:"#93a8e6",dash:"4 3",width:1.2},
+      {values:pad(r.forecast.lo,hist,0),color:"#93a8e6",dash:"4 3",width:1.2},
+      {values:pad(r.forecast.mean,hist,0),color:"#3b5bcc",width:2}],
+    thresholds:[{value:r.capacity_gb,color:"#9f1239",label:`capacity ${r.capacity_gb} GB`}],marks});
+}
+$("sample").onclick=()=>load({sample:"storage-60d"});
+$("horizon").onchange=()=>load(lastBody);
+$("file").onchange=async(e)=>{const f=e.target.files[0]; if(!f)return; if(f.size>20e6){$("msg").innerHTML='<p class="err">file is larger than 20 MB</p>';return} load({csv:await f.text(),sample:null})};
+load({sample:"storage-60d"});
+</script>
+</body>
+</html>
